@@ -46,3 +46,17 @@ class NowyLog(BaseModel):
         description="Znacznik czasu (UTC); domyślnie czas odebrania wpisu",
     )
 
+
+class Logowanie(BaseModel):
+    """Dane logowania przesyłane do POST /login."""
+
+    uzytkownik: str = Field(..., description="Nazwa użytkownika")
+    haslo: str = Field(..., description="Hasło")
+
+
+class Token(BaseModel):
+    """Odpowiedź POST /login."""
+
+    access_token: str = Field(..., description="Token JWT")
+    token_type: str = Field(default="bearer", description="Typ tokenu")
+    wygasa_za: int = Field(..., description="Ważność tokenu w sekundach")
