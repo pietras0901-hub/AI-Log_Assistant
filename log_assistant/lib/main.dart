@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import 'screens/log_list_screen.dart';
+import 'screens/logowanie_screen.dart';
 import 'services/api_service.dart';
 
 void main() {
@@ -19,6 +19,25 @@ class _LogAssistantAppState extends State<LogAssistantApp> {
   // Pojedyncza instancja serwisu współdzielona między ekranami.
   final ApiService _apiService = ApiService();
 
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+
+  @override
+  void initState() {
+    super.initState();
+    // Wygasły token przy pobieraniu danych → powrót na ekran logowania.
+    _apiService.onSesjaWygasla = () {
+      _navigatorKey.currentState?.pushAndRemoveUntil(
+        MaterialPageRoute(
+          builder: (_) => LogowanieScreen(
+            apiService: _apiService,
+            komunikat: 'Sesja wygasła. Zaloguj się ponownie.',
+          ),
+        ),
+        (_) => false,
+      );
+    };
+  }
+
   @override
   void dispose() {
     _apiService.dispose();
@@ -28,6 +47,7 @@ class _LogAssistantAppState extends State<LogAssistantApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: _navigatorKey,
       title: 'AI Log Assistant',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
@@ -44,7 +64,7 @@ class _LogAssistantAppState extends State<LogAssistantApp> {
           brightness: Brightness.dark,
         ),
       ),
-      home: LogListScreen(apiService: _apiService),
+      home: LogowanieScreen(apiService: _apiService),
     );
   }
 }

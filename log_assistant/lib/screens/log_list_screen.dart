@@ -4,6 +4,7 @@ import '../models/log_entry.dart';
 import '../services/api_service.dart';
 import '../widgets/log_card.dart';
 import 'log_detail_screen.dart';
+import 'logowanie_screen.dart';
 
 /// Ekran główny — lista logów z filtrowaniem i pull-to-refresh.
 class LogListScreen extends StatefulWidget {
@@ -78,6 +79,11 @@ class _LogListScreenState extends State<LogListScreen> {
               ),
             ],
           ),
+          IconButton(
+            tooltip: 'Wyloguj',
+            icon: const Icon(Icons.logout),
+            onPressed: _wyloguj,
+          ),
         ],
       ),
       body: Column(
@@ -120,6 +126,16 @@ class _LogListScreenState extends State<LogListScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  void _wyloguj() {
+    widget.apiService.wyloguj();
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(
+        builder: (_) => LogowanieScreen(apiService: widget.apiService),
+      ),
+      (_) => false,
     );
   }
 

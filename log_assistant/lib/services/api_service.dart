@@ -17,6 +17,13 @@ class ApiException implements Exception {
   String toString() => message;
 }
 
+/// Zgłaszany, gdy backend odrzuci token przy pobieraniu danych (401) —
+/// zwykle oznacza to, że sesja wygasła.
+class SesjaWygaslaException extends ApiException {
+  const SesjaWygaslaException()
+      : super('Sesja wygasła. Zaloguj się ponownie.', statusCode: 401);
+}
+
 /// Serwis odpowiedzialny za komunikację z backendem FastAPI.
 ///
 /// Hermetyzuje budowanie żądań HTTP, parsowanie odpowiedzi oraz mapowanie
@@ -42,6 +49,43 @@ class ApiService {
     this.timeout = const Duration(seconds: 15),
   })  : baseUrl = baseUrl ?? _domyslnyBaseUrl,
         _client = client ?? http.Client();
+
+  /// Token JWT bieżącej sesji — przechowywany wyłącznie w pamięci,
+  /// więc znika po zamknięciu aplikacji.
+  String? _token;
+
+  /// Wywoływane, gdy backend odrzuci token przy pobieraniu danych
+  /// (wygasła sesja). Ustawiane w `main.dart` — przenosi na ekran logowania.
+  void Function()? onSesjaWygasla;
+
+  bool get zalogowany => _token != null;
+
+  /// Loguje użytkownika (POST /login) i zapamiętuje otrzymany token.
+  ///
+  /// Przy błędnych danych (401) zgłasza [ApiException] z komunikatem
+  /// „Nieprawidłowa nazwa użytkownika lub hasło”.
+  Future<void> zaloguj(String uzytkownik, String haslo) async {
+    final uri = Uri.parse('$baseUrl/login');
+    final json = await _wykonaj(
+      () => _client.post(
+        uri,
+        headers: const {
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({'uzytkownik': uzytkownik, 'haslo': haslo}),
+      ),
+      komunikat401: 'Nieprawidłowa nazwa użytkownika lub hasło',
+    );
+    final token = json is Map<String, dynamic> ? json['access_token'] : null;
+    if (token is! String || token.isEmpty) {
+      throw const ApiException('Nieprawidłowy format odpowiedzi serwera.');
+    }
+    _token = token;
+  }
+
+  /// Usuwa token z pamięci.
+  void wyloguj() => _token = null;
 
   /// Pobiera listę logów. Opcjonalnie filtruje po poziomie ważności.
   Future<List<LogEntry>> pobierzLogi({PoziomWaznosci? poziom}) async {
@@ -72,15 +116,44 @@ class ApiService {
     return LogEntry.fromJson(json);
   }
 
-  /// Wykonuje żądanie GET i zwraca zdekodowane ciało odpowiedzi.
+  /// Wykonuje żądanie GET z tokenem i zwraca zdekodowane ciało odpowiedzi.
+  ///
+  /// Odpowiedź 401 oznacza odrzucony (np. wygasły) token: sesja jest
+  /// czyszczona, wywoływane jest [onSesjaWygasla] i zgłaszany
+  /// [SesjaWygaslaException].
+  Future<dynamic> _get(Uri uri) async {
+    final token = _token;
+    try {
+      return await _wykonaj(
+        () => _client.get(uri, headers: {
+          'Accept': 'application/json',
+          if (token != null) 'Authorization': 'Bearer $token',
+        }),
+      );
+    } on ApiException catch (e) {
+      if (e.statusCode == 401 && token != null) {
+        // Tylko pierwsze z równoległych żądań z tym samym tokenem
+        // powiadamia o wygaśnięciu sesji.
+        if (_token == token) {
+          _token = null;
+          onSesjaWygasla?.call();
+        }
+        throw const SesjaWygaslaException();
+      }
+      rethrow;
+    }
+  }
+
+  /// Wysyła żądanie i zwraca zdekodowane ciało odpowiedzi.
   ///
   /// Centralizuje obsługę błędów: timeouty, brak sieci, błędne kody HTTP
   /// oraz nieparsowalny JSON są tłumaczone na [ApiException].
-  Future<dynamic> _get(Uri uri) async {
+  Future<dynamic> _wykonaj(
+    Future<http.Response> Function() zadanie, {
+    String? komunikat401,
+  }) async {
     try {
-      final response = await _client
-          .get(uri, headers: const {'Accept': 'application/json'})
-          .timeout(timeout);
+      final response = await zadanie().timeout(timeout);
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
         if (response.body.isEmpty) return null;
@@ -88,7 +161,9 @@ class ApiService {
       }
 
       throw ApiException(
-        _komunikatDlaKodu(response.statusCode),
+        response.statusCode == 401 && komunikat401 != null
+            ? komunikat401
+            : _komunikatDlaKodu(response.statusCode),
         statusCode: response.statusCode,
       );
     } on ApiException {
