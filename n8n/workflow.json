@@ -97,6 +97,8 @@
       "parameters": {
         "method": "POST",
         "url": "http://host.docker.internal:8000/logs",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "bodyParameters": {
           "parameters": [
@@ -127,7 +129,13 @@
         -112
       ],
       "id": "1c124b16-e6ee-4342-a2c2-d9e8f4d2585d",
-      "name": "HTTP Request"
+      "name": "HTTP Request",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "1OlS71x54Q94LdVq",
+          "name": "Backend AI Log Assistant"
+        }
+      }
     }
   ],
   "pinData": {},
@@ -171,7 +179,7 @@
     "executionOrder": "v1",
     "binaryMode": "separate"
   },
-  "versionId": "3e57622b-918d-40cd-9f65-b707c4e273cb",
+  "versionId": "08f7aa8b-9173-4040-ae48-028d939ac65d",
   "meta": {
     "templateCredsSetupCompleted": true,
     "instanceId": "0a9d869eef260676936eebb6a92d0072df1e7e5f04a558fd17a624a32bafd727"
