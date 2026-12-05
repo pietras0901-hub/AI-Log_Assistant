@@ -68,6 +68,33 @@ def _wczytaj_konfiguracje() -> dict[str, str]:
 _KONFIG = _wczytaj_konfiguracje()
 
 
+OKNO_DEDUPLIKACJI_DOMYSLNE_MIN = 15
+
+
+def _wczytaj_okno_deduplikacji() -> timedelta:
+    """Okno deduplikacji zgłoszeń (OKNO_DEDUPLIKACJI_MIN, w minutach).
+
+    Zmienna jest opcjonalna — gdy jej brak, obowiązuje 15 minut.
+    Wartość niebędąca dodatnią liczbą całkowitą przerywa start.
+    """
+    surowa = os.getenv("OKNO_DEDUPLIKACJI_MIN", "").strip()
+    if not surowa:
+        return timedelta(minutes=OKNO_DEDUPLIKACJI_DOMYSLNE_MIN)
+    try:
+        minuty = int(surowa)
+    except ValueError:
+        minuty = 0
+    if minuty <= 0:
+        sys.exit(
+            "BŁĄD KONFIGURACJI: OKNO_DEDUPLIKACJI_MIN musi być dodatnią liczbą "
+            "całkowitą (minuty) albo zostać pominięta (domyślnie 15)."
+        )
+    return timedelta(minutes=minuty)
+
+
+OKNO_DEDUPLIKACJI = _wczytaj_okno_deduplikacji()
+
+
 # --- Schematy bezpieczeństwa (przycisk Authorize w Swagger UI) -------------
 
 # auto_error=False — brak nagłówka obsługujemy sami, żeby zwrócić 401

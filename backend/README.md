@@ -17,6 +17,7 @@ API_KEY=<losowy ciąg, klucz usługi dla n8n>
 UZYTKOWNIK=technik
 HASLO_HASH='<skrót bcrypt hasła>'
 JWT_SECRET=<losowy ciąg, sekret do podpisywania tokenów>
+OKNO_DEDUPLIKACJI_MIN=15
 ```
 
 Losowe wartości `API_KEY` i `JWT_SECRET` wygenerujesz poleceniem:
@@ -33,7 +34,8 @@ python haslo.py
 ```
 
 Apostrofy wokół `HASLO_HASH` są konieczne — skrót bcrypt zawiera znaki `$`.
-Brak którejkolwiek zmiennej przerywa start aplikacji czytelnym komunikatem.
+`OKNO_DEDUPLIKACJI_MIN` (okno deduplikacji zgłoszeń w minutach) jest opcjonalna —
+gdy jej brak, obowiązuje 15 minut. Brak którejkolwiek z pozostałych zmiennych przerywa start aplikacji czytelnym komunikatem.
 Plik `.env` jest wyłączony z repozytorium wpisem w `.gitignore`.
 
 ## Uruchomienie
@@ -102,6 +104,7 @@ W Swagger UI służy do tego przycisk **Authorize** — dostępne są oba schema
 | `GET` | `/logs` | Lista logów. Filtr: `?poziom_waznosci=CRITICAL` | token lub klucz |
 | `GET` | `/logs/{id}` | Szczegóły wpisu (404, gdy brak) | token lub klucz |
 | `POST` | `/logs` | Dodanie wpisu z diagnozą AI (wywoływane przez n8n), zwraca `201 Created` | wyłącznie klucz |
+| `POST` | `/zgloszenia` | Deduplikacja zdarzenia (wywoływane przez n8n), zwraca `nowe`, `odcisk`, `liczba_wystapien` | wyłącznie klucz |
 | `GET` | `/docs` | Dokumentacja Swagger UI | — |
 
 Wartości `poziom_waznosci`: `INFO`, `WARNING`, `ERROR`, `CRITICAL`.
@@ -109,6 +112,23 @@ Lista jest sortowana malejąco po `data_wpisu` (najnowsze na górze).
 
 `POST /logs` przyjmuje wyłącznie klucz usługi — aplikacja mobilna nie ma
 możliwości dopisania zdarzenia do rejestru nawet po zalogowaniu.
+
+### Deduplikacja zdarzeń
+
+`POST /zgloszenia` przyjmuje `maszyna_nazwa`, `opis_bledu` i `poziom_waznosci`
+i oblicza odcisk zdarzenia: SHA-256 z nazwy maszyny i opisu błędu po
+usunięciu białych znaków na brzegach i bez rozróżniania wielkości liter.
+Jeśli zgłoszenie o tym odcisku wystąpiło ostatnio w ciągu
+`OKNO_DEDUPLIKACJI_MIN` minut, licznik rośnie i odpowiedź ma `"nowe": false`.
+W przeciwnym razie rejestrowane jest nowe zgłoszenie (`"nowe": true`, licznik 1).
+Okno liczy się od ostatniego wystąpienia, więc każde powtórzenie je przedłuża.
+
+`POST /logs` przyjmuje opcjonalne pole `odcisk`. Wpis z odciskiem jest wiązany
+ze zgłoszeniem i przejmuje jego licznik. Kolejne powtórzenia aktualizują
+`liczba_wystapien` i `data_ostatniego_wystapienia` także w tym wpisie.
+Nieznany odcisk nie blokuje zapisu, wpis powstaje wtedy z licznikiem 1.
+Każdy wpis ma pola `liczba_wystapien` (domyślnie 1) oraz
+`data_ostatniego_wystapienia` (domyślnie równa `data_wpisu`).
 
 ### Przykładowa odpowiedź
 
@@ -120,7 +140,9 @@ możliwości dopisania zdarzenia do rejestru nawet po zalogowaniu.
     "opis_bledu": "Połączenie z bazą danych PostgreSQL zostało zerwane.",
     "rekomendacja_ai": "Pula połączeń osiągnęła limit. Zwiększ max_connections...",
     "poziom_waznosci": "CRITICAL",
-    "data_wpisu": "2026-05-30T08:12:00Z"
+    "data_wpisu": "2026-05-30T08:12:00Z",
+    "liczba_wystapien": 1,
+    "data_ostatniego_wystapienia": "2026-05-30T08:12:00Z"
   }
 ]
 ```
@@ -132,8 +154,8 @@ cd backend
 pytest -v
 ```
 
-Zestaw obejmuje 15 przypadków: endpointy, filtrowanie, sortowanie, obsługę
-błędów oraz uwierzytelnianie. Testy nie korzystają z pliku `.env` — moduł
+Zestaw obejmuje 22 przypadki: endpointy, filtrowanie, sortowanie, obsługę
+błędów, uwierzytelnianie oraz deduplikację zdarzeń. Testy nie korzystają z pliku `.env` — moduł
 `conftest.py` generuje przed uruchomieniem własny komplet poświadczeń, więc
 wynik nie zależy od konfiguracji lokalnej ani jej nie modyfikuje.
 

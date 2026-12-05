@@ -10,6 +10,8 @@ Uruchomienie (z katalogu backend/):
     pytest -v
 """
 
+from datetime import timedelta
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -27,8 +29,10 @@ def czysty_rejestr():
     wpływałby na kolejne testy.
     """
     main.LOGI[:] = list(PRZYKLADOWE_LOGI)
+    main.ZGLOSZENIA.clear()
     yield
     main.LOGI[:] = list(PRZYKLADOWE_LOGI)
+    main.ZGLOSZENIA.clear()
 
 
 def test_health_check_zwraca_status_ok():
@@ -158,3 +162,94 @@ def test_lista_z_tokenem_z_logowania_zwraca_200(poswiadczenia):
     odpowiedz = client.get("/logs", headers={"Authorization": f"Bearer {token}"})
 
     assert odpowiedz.status_code == 200
+
+
+# --- Deduplikacja zdarzeń ---------------------------------------------------
+
+
+ZGLOSZENIE = {
+    "maszyna_nazwa": "srv-test-10",
+    "opis_bledu": "Brak miejsca na dysku /var.",
+    "poziom_waznosci": "ERROR",
+}
+
+
+def test_pierwsze_zgloszenie_jest_nowe(klucz):
+    odpowiedz = client.post("/zgloszenia", headers=klucz, json=ZGLOSZENIE)
+
+    assert odpowiedz.status_code == 200
+    wynik = odpowiedz.json()
+    assert wynik["nowe"] is True
+    assert wynik["liczba_wystapien"] == 1
+    assert len(wynik["odcisk"]) == 64
+
+
+def test_powtorzone_zgloszenie_zwieksza_licznik(klucz):
+    pierwsze = client.post("/zgloszenia", headers=klucz, json=ZGLOSZENIE).json()
+    drugie = client.post("/zgloszenia", headers=klucz, json=ZGLOSZENIE).json()
+
+    assert drugie["nowe"] is False
+    assert drugie["liczba_wystapien"] == 2
+    assert drugie["odcisk"] == pierwsze["odcisk"]
+
+
+def test_inna_tresc_bledu_tworzy_nowe_zgloszenie(klucz):
+    pierwsze = client.post("/zgloszenia", headers=klucz, json=ZGLOSZENIE).json()
+    inne = client.post(
+        "/zgloszenia", headers=klucz, json={**ZGLOSZENIE, "opis_bledu": "Brak miejsca na dysku /home."}
+    ).json()
+
+    assert inne["nowe"] is True
+    assert inne["liczba_wystapien"] == 1
+    assert inne["odcisk"] != pierwsze["odcisk"]
+
+
+def test_wielkosc_liter_i_spacje_na_brzegach_nie_zmieniaja_odcisku(klucz):
+    pierwsze = client.post("/zgloszenia", headers=klucz, json=ZGLOSZENIE).json()
+    wariant = {
+        **ZGLOSZENIE,
+        "maszyna_nazwa": "  SRV-Test-10\t",
+        "opis_bledu": " brak MIEJSCA na dysku /VAR.  ",
+    }
+    drugie = client.post("/zgloszenia", headers=klucz, json=wariant).json()
+
+    assert drugie["nowe"] is False
+    assert drugie["odcisk"] == pierwsze["odcisk"]
+    assert drugie["liczba_wystapien"] == 2
+
+
+def test_wpis_z_odciskiem_pokazuje_licznik_zgloszenia(klucz):
+    client.post("/zgloszenia", headers=klucz, json=ZGLOSZENIE)
+    odcisk = client.post("/zgloszenia", headers=klucz, json=ZGLOSZENIE).json()["odcisk"]
+
+    wpis = client.post(
+        "/logs",
+        headers=klucz,
+        json={**ZGLOSZENIE, "rekomendacja_ai": "Wyczyść stare logi.", "odcisk": odcisk},
+    )
+
+    assert wpis.status_code == 201
+    assert wpis.json()["liczba_wystapien"] == 2
+
+    # Kolejne powtórzenie aktualizuje także powiązany wpis.
+    client.post("/zgloszenia", headers=klucz, json=ZGLOSZENIE)
+    szczegoly = client.get(f"/logs/{wpis.json()['id']}", headers=klucz).json()
+    assert szczegoly["liczba_wystapien"] == 3
+    assert szczegoly["data_ostatniego_wystapienia"] >= szczegoly["data_wpisu"]
+
+
+def test_zgloszenie_bez_klucza_uslugi_zwraca_401():
+    odpowiedz = client.post("/zgloszenia", json=ZGLOSZENIE)
+
+    assert odpowiedz.status_code == 401
+
+
+def test_zgloszenie_po_uplywie_okna_jest_nowe(klucz):
+    client.post("/zgloszenia", headers=klucz, json=ZGLOSZENIE)
+    # Cofnięcie ostatniego wystąpienia poza okno deduplikacji.
+    main.ZGLOSZENIA[-1].data_ostatniego_wystapienia -= main.OKNO_DEDUPLIKACJI + timedelta(seconds=1)
+
+    wynik = client.post("/zgloszenia", headers=klucz, json=ZGLOSZENIE).json()
+
+    assert wynik["nowe"] is True
+    assert wynik["liczba_wystapien"] == 1
