@@ -10,7 +10,7 @@
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2.1,
       "position": [
-        -464,
+        -448,
         -16
       ],
       "id": "9f024a9b-cff6-4a31-b972-81325b9e9ab1",
@@ -64,14 +64,14 @@
       "parameters": {
         "modelId": {
           "__rl": true,
-          "value": "models/gemini-3-flash-preview",
+          "value": "models/gemini-3.5-flash",
           "mode": "list",
-          "cachedResultName": "models/gemini-3-flash-preview"
+          "cachedResultName": "models/gemini-3.5-flash"
         },
         "messages": {
           "values": [
             {
-              "content": "=Jesteś ekspertem IT. Przeanalizuj poniższy błąd systemowy i odpowiedz w języku polskim w 3 punktach:\n1. Przyczyna błędu\n2. Możliwe konsekwencje\n3. Kroki naprawcze\n\nBłąd: {{ $json.body.message }}\nSerwis: {{ $json.body.service }}\nPoziom: {{ $json.body.level }}"
+              "content": "=Jesteś ekspertem IT. Przeanalizuj poniższy błąd systemowy i odpowiedz w języku polskim w 3 punktach:\n1. Przyczyna błędu\n2. Możliwe konsekwencje\n3. Kroki naprawcze\n\nBłąd: {{ $('Webhook').item.json.body.message }}\nSerwis: {{ $('Webhook').item.json.body.service }}\nPoziom: {{ $('Webhook').item.json.body.level }}"
             }
           ]
         },
@@ -86,6 +86,8 @@
       ],
       "id": "4502d017-090c-4c3d-b580-003748f07fba",
       "name": "Message a model",
+      "retryOnFail": true,
+      "waitBetweenTries": 2000,
       "credentials": {
         "googlePalmApi": {
           "id": "8rq3BTUavIzNVjXp",
@@ -117,6 +119,10 @@
             {
               "name": "rekomendacja_ai",
               "value": "={{ $json.content.parts[0].text }}"
+            },
+            {
+              "name": "=odcisk",
+              "value": "={{ $('Zgloszenie zdarzenia').item.json.odcisk }}"
             }
           ]
         },
@@ -136,6 +142,80 @@
           "name": "Backend AI Log Assistant"
         }
       }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8000/zgloszenia",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "maszyna_nazwa",
+              "value": "={{ $('Webhook').item.json.body.service }}"
+            },
+            {
+              "name": "opis_bledu",
+              "value": "={{ $('Webhook').item.json.body.message }}"
+            },
+            {
+              "name": "poziom_waznosci",
+              "value": "={{ $('Webhook').item.json.body.level }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -144,
+        -352
+      ],
+      "id": "0fc07949-a75b-4fdc-88e7-fa91bf726b10",
+      "name": "Zgloszenie zdarzenia",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "1OlS71x54Q94LdVq",
+          "name": "Backend AI Log Assistant"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "7c399c66-639f-400b-8be2-f2bcb0cea464",
+              "leftValue": "={{ $json.nowe }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        64,
+        -352
+      ],
+      "id": "7cf9eb69-fecd-4bcd-880b-916a263b1a83",
+      "name": "Czy nowe"
     }
   ],
   "pinData": {},
@@ -155,7 +235,7 @@
       "main": [
         [
           {
-            "node": "Message a model",
+            "node": "Zgloszenie zdarzenia",
             "type": "main",
             "index": 0
           }
@@ -172,6 +252,28 @@
           }
         ]
       ]
+    },
+    "Zgloszenie zdarzenia": {
+      "main": [
+        [
+          {
+            "node": "Czy nowe",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Czy nowe": {
+      "main": [
+        [
+          {
+            "node": "Message a model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "active": true,
@@ -179,7 +281,7 @@
     "executionOrder": "v1",
     "binaryMode": "separate"
   },
-  "versionId": "08f7aa8b-9173-4040-ae48-028d939ac65d",
+  "versionId": "71d44753-e284-4a63-8498-5e41acb543c3",
   "meta": {
     "templateCredsSetupCompleted": true,
     "instanceId": "0a9d869eef260676936eebb6a92d0072df1e7e5f04a558fd17a624a32bafd727"
