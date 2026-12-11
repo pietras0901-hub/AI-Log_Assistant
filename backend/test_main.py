@@ -3,18 +3,21 @@
 Wykorzystują klasę TestClient z FastAPI, która wykonuje żądania HTTP
 do aplikacji bez uruchamiania serwera Uvicorn.
 
-Poświadczenia testowe generowane są w locie przez conftest.py
-(fixture `poswiadczenia` i `klucz`) — testy nie korzystają z backend/.env.
+Poświadczenia testowe oraz ścieżka do bazy generowane są w locie przez
+conftest.py (fixture `poswiadczenia` i `klucz`) — testy nie korzystają
+z backend/.env ani z backend/dane.db.
 
 Uruchomienie (z katalogu backend/):
     pytest -v
 """
 
+import sqlite3
 from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 
+import baza
 import main
 from sample_data import PRZYKLADOWE_LOGI
 
@@ -23,15 +26,15 @@ client = TestClient(main.app)
 
 @pytest.fixture(autouse=True)
 def czysty_rejestr():
-    """Przywraca rejestr do stanu początkowego przed i po każdym teście.
+    """Przywraca bazę i rejestr zgłoszeń do stanu początkowego.
 
-    Rejestr LOGI jest wspólny dla całej aplikacji, więc test dodający wpis
+    Baza jest wspólna dla całej aplikacji, więc test dodający wpis
     wpływałby na kolejne testy.
     """
-    main.LOGI[:] = list(PRZYKLADOWE_LOGI)
+    baza.odtworz(PRZYKLADOWE_LOGI)
     main.ZGLOSZENIA.clear()
     yield
-    main.LOGI[:] = list(PRZYKLADOWE_LOGI)
+    baza.odtworz(PRZYKLADOWE_LOGI)
     main.ZGLOSZENIA.clear()
 
 
@@ -120,6 +123,36 @@ def test_dodanie_wpisu_bez_wymaganego_pola_zwraca_422(klucz):
     odpowiedz = client.post("/logs", headers=klucz, json={"maszyna_nazwa": "srv-test-03"})
 
     assert odpowiedz.status_code == 422
+
+
+# --- Trwałość danych --------------------------------------------------------
+
+
+def test_wpis_jest_zapisany_w_pliku_bazy(klucz):
+    """Sprawdza, że wpis trafia na dysk, a nie wyłącznie do pamięci procesu.
+
+    Odczyt wykonuje niezależne połączenie otwarte bezpośrednio na pliku
+    bazy, z pominięciem aplikacji — gdyby wpisy żyły tylko w pamięci,
+    zapytanie nie znalazłoby żadnego wiersza.
+    """
+    zdarzenie = {
+        "maszyna_nazwa": "srv-test-04",
+        "opis_bledu": "Usługa nie odpowiada na sprawdzenie dostępności.",
+        "rekomendacja_ai": "Zweryfikuj stan procesu i dostępność portu.",
+        "poziom_waznosci": "ERROR",
+    }
+    nowy_id = client.post("/logs", headers=klucz, json=zdarzenie).json()["id"]
+
+    polaczenie = sqlite3.connect(baza.SCIEZKA_BAZY)
+    try:
+        wiersz = polaczenie.execute(
+            "SELECT maszyna_nazwa FROM logi WHERE id = ?", (nowy_id,)
+        ).fetchone()
+    finally:
+        polaczenie.close()
+
+    assert wiersz is not None
+    assert wiersz[0] == "srv-test-04"
 
 
 # --- Uwierzytelnianie -------------------------------------------------------

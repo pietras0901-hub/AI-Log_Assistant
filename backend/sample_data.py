@@ -1,7 +1,8 @@
 """Przykładowe dane logów dla środowiska deweloperskiego.
 
-Dane są w pamięci — w realnym wdrożeniu zostałyby zastąpione bazą danych.
-Daty zapisane są w UTC (sufiks Z po stronie JSON).
+Wpisy trafiają do bazy SQLite przy pierwszym uruchomieniu backendu, gdy
+baza jest jeszcze pusta (patrz baza.przygotuj). Kolejne uruchomienia ich
+nie powielają. Daty zapisane są w UTC (sufiks Z po stronie JSON).
 """
 
 from datetime import datetime, timezone

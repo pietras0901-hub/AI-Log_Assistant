@@ -8,6 +8,7 @@ Udostępnia endpointy konsumowane przez aplikację Flutter:
     POST /login            — logowanie, zwraca token JWT (ważny 8 h)
 
 Uwierzytelnianie: patrz auth.py. Konfiguracja w pliku backend/.env.
+Składowanie wpisów: patrz baza.py (SQLite, plik backend/dane.db).
 
 Uruchomienie (z katalogu backend/):
     uvicorn main:app --reload --host 0.0.0.0 --port 8000
@@ -21,6 +22,7 @@ from datetime import datetime, timezone
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
+import baza
 from auth import (
     blad_401,
     sprawdz_dane_logowania,
@@ -42,23 +44,27 @@ from models import (
 )
 from sample_data import PRZYKLADOWE_LOGI
 
-# Rejestr zdarzeń w pamięci procesu. Startuje od danych przykładowych,
-# a wpisy przychodzące z workflow n8n są do niego dopisywane.
-LOGI: list[LogEntry] = list(PRZYKLADOWE_LOGI)
+# Wpisy logów przechowywane są trwale w bazie SQLite. Dane przykładowe
+# trafiają do niej tylko wtedy, gdy baza jest pusta, czyli przy pierwszym
+# uruchomieniu — kolejne restarty nie naruszają zgromadzonych zdarzeń.
+baza.przygotuj(PRZYKLADOWE_LOGI)
 
-# Rejestr zgłoszeń do deduplikacji (POST /zgloszenia), również w pamięci.
+# Rejestr zgłoszeń do deduplikacji (POST /zgloszenia) pozostaje w pamięci
+# procesu. Dotyczy on wyłącznie okna OKNO_DEDUPLIKACJI_MIN, więc jego
+# zawartość traci znaczenie po kilkunastu minutach; trwałe składowanie
+# danych o takim czasie życia byłoby kosztem bez korzyści.
 ZGLOSZENIA: list[Zgloszenie] = []
 
-# Endpointy synchroniczne działają w puli wątków — odczyt i zapis rejestrów
-# muszą być niepodzielne, inaczej dwa równoczesne zgłoszenia mogłyby
-# utworzyć dwa wpisy lub zgubić inkrementację licznika.
+# Endpointy synchroniczne działają w puli wątków, a operacje na zgłoszeniach
+# są złożone (odczytaj, zwiększ licznik, zaktualizuj powiązany wpis).
+# Blokada zapewnia niepodzielność takiej sekwencji jako całości.
 _BLOKADA = threading.Lock()
 
 app = FastAPI(
     title="AI Log Assistant API",
     description="Backend do monitorowania logów systemowych z analizą AI "
     "(CyberTech Solutions).",
-    version="1.0.0",
+    version="1.1.0",
 )
 
 # CORS — pozwala na połączenia z aplikacji mobilnej / webowej w czasie dev.
@@ -106,12 +112,10 @@ def lista_logow(
 ) -> list[LogEntry]:
     """Zwraca listę logów, opcjonalnie przefiltrowaną po poziomie ważności.
 
-    Wyniki są posortowane malejąco po dacie wpisu (najnowsze na górze).
+    Wyniki są posortowane malejąco po dacie wpisu (najnowsze na górze);
+    sortowanie i filtrowanie wykonuje baza danych.
     """
-    logi = LOGI
-    if poziom_waznosci is not None:
-        logi = [log for log in logi if log.poziom_waznosci == poziom_waznosci]
-    return sorted(logi, key=lambda log: log.data_wpisu, reverse=True)
+    return baza.wszystkie(poziom_waznosci)
 
 
 @app.get(
@@ -122,13 +126,13 @@ def lista_logow(
 )
 def szczegoly_logu(log_id: int) -> LogEntry:
     """Zwraca szczegóły pojedynczego wpisu lub 404, gdy nie istnieje."""
-    for log in LOGI:
-        if log.id == log_id:
-            return log
-    raise HTTPException(
-        status_code=404,
-        detail=f"Log o id={log_id} nie został znaleziony.",
-    )
+    wpis = baza.o_id(log_id)
+    if wpis is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Log o id={log_id} nie został znaleziony.",
+        )
+    return wpis
 
 
 @app.post(
@@ -141,26 +145,33 @@ def szczegoly_logu(log_id: int) -> LogEntry:
 def dodaj_log(nowy: NowyLog) -> LogEntry:
     """Przyjmuje zdarzenie wraz z diagnozą AI przesłane przez workflow n8n.
 
-    Identyfikator nadawany jest automatycznie, a brak znacznika czasu
-    oznacza chwilę przyjęcia wpisu przez backend.
+    Identyfikator nadaje baza danych, a brak znacznika czasu oznacza
+    chwilę przyjęcia wpisu przez backend.
     """
     with _BLOKADA:
-        wpis = LogEntry(
-            id=max((log.id for log in LOGI), default=0) + 1,
-            maszyna_nazwa=nowy.maszyna_nazwa,
-            opis_bledu=nowy.opis_bledu,
-            rekomendacja_ai=nowy.rekomendacja_ai,
-            poziom_waznosci=nowy.poziom_waznosci,
-            data_wpisu=nowy.data_wpisu or datetime.now(timezone.utc),
-        )
+        data_wpisu = nowy.data_wpisu or datetime.now(timezone.utc)
+        liczba_wystapien = 1
+        data_ostatniego = data_wpisu
+
         # Nieznany odcisk (np. rejestr zgłoszeń wyczyszczony restartem)
         # nie blokuje zapisu — wpis powstaje wtedy jak dotąd, z licznikiem 1.
         zgloszenie = _znajdz_zgloszenie(nowy.odcisk) if nowy.odcisk else None
         if zgloszenie is not None:
-            wpis.liczba_wystapien = zgloszenie.liczba_wystapien
-            wpis.data_ostatniego_wystapienia = zgloszenie.data_ostatniego_wystapienia
+            liczba_wystapien = zgloszenie.liczba_wystapien
+            data_ostatniego = zgloszenie.data_ostatniego_wystapienia
+
+        wpis = baza.dodaj(
+            maszyna_nazwa=nowy.maszyna_nazwa,
+            opis_bledu=nowy.opis_bledu,
+            rekomendacja_ai=nowy.rekomendacja_ai,
+            poziom_waznosci=nowy.poziom_waznosci,
+            data_wpisu=data_wpisu,
+            liczba_wystapien=liczba_wystapien,
+            data_ostatniego_wystapienia=data_ostatniego,
+        )
+
+        if zgloszenie is not None:
             zgloszenie.log_id = wpis.id
-        LOGI.append(wpis)
     return wpis
 
 
@@ -190,10 +201,6 @@ def _znajdz_zgloszenie(odcisk: str, od: datetime | None = None) -> Zgloszenie | 
             return zgloszenie
         return None
     return None
-
-
-def _wpis_o_id(log_id: int) -> LogEntry | None:
-    return next((log for log in LOGI if log.id == log_id), None)
 
 
 @app.post(
@@ -229,10 +236,12 @@ def zglos_zdarzenie(zdarzenie: NoweZgloszenie) -> WynikZgloszenia:
 
         zgloszenie.liczba_wystapien += 1
         zgloszenie.data_ostatniego_wystapienia = teraz
-        wpis = _wpis_o_id(zgloszenie.log_id) if zgloszenie.log_id is not None else None
-        if wpis is not None:
-            wpis.liczba_wystapien = zgloszenie.liczba_wystapien
-            wpis.data_ostatniego_wystapienia = teraz
+        # Jeżeli zgłoszenie doczekało się już wpisu w bazie, powtórzenie
+        # aktualizuje jego licznik i datę ostatniego wystąpienia.
+        if zgloszenie.log_id is not None:
+            baza.zaktualizuj_licznik(
+                zgloszenie.log_id, zgloszenie.liczba_wystapien, teraz
+            )
         return WynikZgloszenia(
             nowe=False, odcisk=odcisk, liczba_wystapien=zgloszenie.liczba_wystapien
         )

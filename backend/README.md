@@ -38,6 +38,10 @@ Apostrofy wokół `HASLO_HASH` są konieczne — skrót bcrypt zawiera znaki `$`
 gdy jej brak, obowiązuje 15 minut. Brak którejkolwiek z pozostałych zmiennych przerywa start aplikacji czytelnym komunikatem.
 Plik `.env` jest wyłączony z repozytorium wpisem w `.gitignore`.
 
+Położenie pliku bazy można zmienić zmienną środowiskową `BAZA_PLIK`
+(nie trafia ona do `.env`). Jej brak oznacza `backend/dane.db`. Z tej
+możliwości korzystają testy, które pracują na bazie w katalogu tymczasowym.
+
 ## Uruchomienie
 
 ```powershell
@@ -59,6 +63,33 @@ uvicorn main:app --reload --host 0.0.0.0 --port 8000
 
 - Dokumentacja interaktywna (Swagger): http://localhost:8000/docs
 - `--host 0.0.0.0` jest istotne, aby serwer był dostępny dla emulatora/urządzenia.
+- Przy pierwszym uruchomieniu powstaje plik `dane.db` z danymi przykładowymi.
+
+## Składowanie danych
+
+Wpisy logów przechowywane są w bazie **SQLite** (`backend/dane.db`). Całą
+obsługę bazy zamyka moduł `baza.py` — `main.py` nie zawiera ani jednego
+zapytania SQL. Baza nie wymaga osobnego serwera ani kontenera; biblioteka
+`sqlite3` jest częścią standardowej biblioteki Pythona.
+
+Identyfikatory nadaje baza (kolumna `INTEGER PRIMARY KEY`), co usuwa ryzyko
+kolizji przy równoczesnych zapisach. Znaczniki czasu zapisywane są jako tekst
+ISO 8601 w UTC, zawsze z mikrosekundami — dzięki stałej długości zapisu
+porównanie tekstowe pokrywa się z porządkiem chronologicznym, więc sortowanie
+i filtrowanie wykonuje baza.
+
+Dane przykładowe z `sample_data.py` trafiają do bazy wyłącznie wtedy, gdy jest
+pusta, czyli przy pierwszym uruchomieniu. Kolejne restarty ich nie powielają
+i nie naruszają zgromadzonych zdarzeń.
+
+Plik bazy jest wyłączony z repozytorium (`*.db` w `.gitignore`). To dane
+środowiska, nie kod.
+
+**Rejestr zgłoszeń deduplikacji pozostaje w pamięci procesu.** Dotyczy on
+wyłącznie okna `OKNO_DEDUPLIKACJI_MIN`, więc jego zawartość traci znaczenie
+po kilkunastu minutach i trwałe składowanie danych o takim czasie życia byłoby
+kosztem bez korzyści. Po restarcie serwera pierwsze zdarzenie jest traktowane
+jak nowe, nawet jeśli wystąpiło wcześniej.
 
 ## Uwierzytelnianie
 
@@ -123,6 +154,10 @@ Jeśli zgłoszenie o tym odcisku wystąpiło ostatnio w ciągu
 W przeciwnym razie rejestrowane jest nowe zgłoszenie (`"nowe": true`, licznik 1).
 Okno liczy się od ostatniego wystąpienia, więc każde powtórzenie je przedłuża.
 
+Odcisk rejestrowany jest przed wywołaniem modelu, nie po nim. Dzięki temu
+powtórzenie przychodzące w trakcie oczekiwania na odpowiedź modelu nie
+wywołuje drugiego zapytania.
+
 `POST /logs` przyjmuje opcjonalne pole `odcisk`. Wpis z odciskiem jest wiązany
 ze zgłoszeniem i przejmuje jego licznik. Kolejne powtórzenia aktualizują
 `liczba_wystapien` i `data_ostatniego_wystapienia` także w tym wpisie.
@@ -154,10 +189,15 @@ cd backend
 pytest -v
 ```
 
-Zestaw obejmuje 22 przypadki: endpointy, filtrowanie, sortowanie, obsługę
-błędów, uwierzytelnianie oraz deduplikację zdarzeń. Testy nie korzystają z pliku `.env` — moduł
-`conftest.py` generuje przed uruchomieniem własny komplet poświadczeń, więc
-wynik nie zależy od konfiguracji lokalnej ani jej nie modyfikuje.
+Zestaw obejmuje 23 przypadki: endpointy, filtrowanie, sortowanie, obsługę
+błędów, uwierzytelnianie, deduplikację zdarzeń oraz trwałość danych. Test
+trwałości otwiera plik bazy niezależnym połączeniem, z pominięciem aplikacji,
+i sprawdza, że wiersz faktycznie się w nim znajduje.
+
+Testy nie korzystają z pliku `.env` ani z roboczej bazy — moduł `conftest.py`
+generuje przed uruchomieniem własny komplet poświadczeń oraz bazę w katalogu
+tymczasowym, więc wynik nie zależy od konfiguracji lokalnej ani jej nie
+modyfikuje.
 
 ## Połączenie z aplikacją Flutter
 
@@ -183,20 +223,22 @@ w pamięci, więc po jej ponownym uruchomieniu wymagane jest zalogowanie od nowa
 ```
 backend/
 ├── main.py            # Aplikacja FastAPI i endpointy
+├── baza.py            # Składowanie wpisów w SQLite
 ├── auth.py            # Konfiguracja i uwierzytelnianie (klucz usługi, JWT)
 ├── models.py          # Modele Pydantic (LogEntry, NowyLog, PoziomWaznosci, Logowanie, Token)
-├── sample_data.py     # Przykładowe dane (8 wpisów, w pamięci)
+├── sample_data.py     # Dane przykładowe (8 wpisów) dla pustej bazy
 ├── haslo.py           # Generator skrótu bcrypt do .env
-├── conftest.py        # Poświadczenia testowe generowane na czas testów
+├── conftest.py        # Poświadczenia i baza testowa generowane na czas testów
 ├── test_main.py       # Testy (pytest)
 ├── requirements.txt   # Zależności
 ├── .env.example       # Wzór konfiguracji (bez wartości)
+├── dane.db            # Baza SQLite (poza repozytorium)
 └── README.md
 ```
 
-> Dane przechowywane są w pamięci: lista startuje z przykładowych wpisów
-> (`sample_data.py`), a wpisy dodane przez `POST /logs` giną po restarcie serwera.
-> W docelowym wdrożeniu należałoby podpiąć bazę danych (np. SQLite lub PostgreSQL + SQLAlchemy).
-
 > Komunikacja odbywa się protokołem HTTP bez szyfrowania. We wdrożeniu
 > produkcyjnym hasło i token wymagałyby połączenia zabezpieczonego TLS.
+
+> Baza SQLite odpowiada skali prototypu — jeden proces, jeden plik, brak
+> osobnego serwera. Wdrożenie obsługujące wiele instancji backendu wymagałoby
+> bazy klient-serwer, na przykład PostgreSQL.
