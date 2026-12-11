@@ -82,6 +82,14 @@ class LogEntry {
   final PoziomWaznosci poziomWaznosci;
   final DateTime dataWpisu;
 
+  /// Liczba wystąpień zdarzenia ustalona przez deduplikację po stronie
+  /// backendu. Wartość 1 oznacza zdarzenie, które wystąpiło jeden raz.
+  final int liczbaWystapien;
+
+  /// Data ostatniego wystąpienia zdarzenia. Dla zdarzeń niepowtórzonych
+  /// równa dacie wpisu; backend może jej nie przysłać, stąd typ nullowalny.
+  final DateTime? dataOstatniegoWystapienia;
+
   const LogEntry({
     required this.id,
     required this.maszynaNazwa,
@@ -89,7 +97,15 @@ class LogEntry {
     required this.rekomendacjaAI,
     required this.poziomWaznosci,
     required this.dataWpisu,
+    this.liczbaWystapien = 1,
+    this.dataOstatniegoWystapienia,
   });
+
+  /// Czy zdarzenie powtórzyło się w oknie deduplikacji.
+  ///
+  /// Interfejs pokazuje licznik wystąpień wyłącznie dla takich wpisów —
+  /// przy pojedynczym zdarzeniu informacja „wystąpiło raz" nic nie wnosi.
+  bool get czyPowtorzone => liczbaWystapien > 1;
 
   /// Deserializacja z odpowiedzi JSON backendu FastAPI.
   ///
@@ -112,6 +128,15 @@ class LogEntry {
             (json['data_wpisu'] ?? json['dataWpisu'] ?? '') as String,
           )?.toLocal() ??
           DateTime.fromMillisecondsSinceEpoch(0),
+      liczbaWystapien:
+          ((json['liczba_wystapien'] ?? json['liczbaWystapien']) as num?)
+                  ?.toInt() ??
+              1,
+      dataOstatniegoWystapienia: DateTime.tryParse(
+        (json['data_ostatniego_wystapienia'] ??
+                json['dataOstatniegoWystapienia'] ??
+                '') as String,
+      )?.toLocal(),
     );
   }
 
@@ -124,6 +149,9 @@ class LogEntry {
       'rekomendacja_ai': rekomendacjaAI,
       'poziom_waznosci': poziomWaznosci.etykieta,
       'data_wpisu': dataWpisu.toUtc().toIso8601String(),
+      'liczba_wystapien': liczbaWystapien,
+      'data_ostatniego_wystapienia':
+          (dataOstatniegoWystapienia ?? dataWpisu).toUtc().toIso8601String(),
     };
   }
 }

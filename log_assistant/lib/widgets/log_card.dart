@@ -6,7 +6,8 @@ import '../models/log_entry.dart';
 /// Karta prezentująca pojedynczy wpis logu na liście.
 ///
 /// Lewa krawędź oraz „chip” poziomu są kolorowane zgodnie z ważnością
-/// (czerwony = CRITICAL, pomarańczowy = ERROR).
+/// (czerwony = CRITICAL, pomarańczowy = ERROR). Zdarzenia powtórzone
+/// dostają dodatkowo plakietkę z liczbą wystąpień.
 class LogCard extends StatelessWidget {
   final LogEntry log;
   final VoidCallback? onTap;
@@ -75,6 +76,13 @@ class LogCard extends StatelessWidget {
                               color: theme.colorScheme.onSurfaceVariant,
                             ),
                           ),
+                          // Plakietka pojawia się wyłącznie przy zdarzeniach
+                          // powtórzonych — przy pojedynczym informacja
+                          // „wystąpiło raz" nic nie wnosi, a zaśmieca listę.
+                          if (log.czyPowtorzone) ...[
+                            const SizedBox(width: 10),
+                            _LicznikWystapien(liczba: log.liczbaWystapien),
+                          ],
                           const Spacer(),
                           Icon(Icons.chevron_right,
                               color: theme.colorScheme.onSurfaceVariant),
@@ -122,6 +130,43 @@ class _PoziomChip extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Plakietka z liczbą wystąpień zdarzenia (wynik deduplikacji).
+class _LicznikWystapien extends StatelessWidget {
+  final int liczba;
+
+  const _LicznikWystapien({required this.liczba});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Tooltip(
+      message: 'Zdarzenie powtórzyło się $liczba razy',
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.secondaryContainer,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.repeat,
+                size: 13, color: theme.colorScheme.onSecondaryContainer),
+            const SizedBox(width: 4),
+            Text(
+              '×$liczba',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSecondaryContainer,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -271,6 +271,26 @@ def test_wpis_z_odciskiem_pokazuje_licznik_zgloszenia(klucz):
     assert szczegoly["data_ostatniego_wystapienia"] >= szczegoly["data_wpisu"]
 
 
+def test_data_wpisu_nie_jest_pozniejsza_niz_ostatnie_wystapienie(klucz):
+    """Wpis powiązany ze zgłoszeniem datowany jest pierwszym wystąpieniem.
+
+    Między zgłoszeniem zdarzenia a zapisem wpisu mija czas odpowiedzi modelu.
+    Gdyby datą wpisu była chwila zapisu, zdarzenie miałoby ostatnie
+    wystąpienie wcześniejsze niż własna data — co dla użytkownika jest
+    sprzecznością.
+    """
+    client.post("/zgloszenia", headers=klucz, json=ZGLOSZENIE)
+    odcisk = client.post("/zgloszenia", headers=klucz, json=ZGLOSZENIE).json()["odcisk"]
+
+    wpis = client.post(
+        "/logs",
+        headers=klucz,
+        json={**ZGLOSZENIE, "rekomendacja_ai": "Wyczyść stare logi.", "odcisk": odcisk},
+    ).json()
+
+    assert wpis["data_wpisu"] <= wpis["data_ostatniego_wystapienia"]
+
+
 def test_zgloszenie_bez_klucza_uslugi_zwraca_401():
     odpowiedz = client.post("/zgloszenia", json=ZGLOSZENIE)
 

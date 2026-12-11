@@ -123,6 +123,21 @@ class _TrescSzczegolow extends StatelessWidget {
           etykieta: 'Data wpisu',
           wartosc: formatDaty.format(log.dataWpisu),
         ),
+        // Wynik deduplikacji pokazywany jest tylko wtedy, gdy zdarzenie
+        // faktycznie się powtórzyło — tak samo jak plakietka na liście.
+        if (log.czyPowtorzone) ...[
+          _SekcjaInfo(
+            ikona: Icons.repeat,
+            etykieta: 'Liczba wystąpień',
+            wartosc: '${log.liczbaWystapien}',
+          ),
+          _SekcjaInfo(
+            ikona: Icons.update,
+            etykieta: 'Ostatnie wystąpienie',
+            wartosc: formatDaty
+                .format(log.dataOstatniegoWystapienia ?? log.dataWpisu),
+          ),
+        ],
         const SizedBox(height: 8),
 
         // Opis błędu.

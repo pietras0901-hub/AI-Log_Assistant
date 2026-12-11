@@ -159,6 +159,13 @@ def dodaj_log(nowy: NowyLog) -> LogEntry:
         if zgloszenie is not None:
             liczba_wystapien = zgloszenie.liczba_wystapien
             data_ostatniego = zgloszenie.data_ostatniego_wystapienia
+            # Datą wpisu jest moment pierwszego wystąpienia zdarzenia, a nie
+            # chwila zapisu. Między zgłoszeniem a zapisem mija czas odpowiedzi
+            # modelu (kilkanaście sekund), więc bez tej korekty wpis miałby
+            # datę późniejszą od ostatniego wystąpienia. Jawny znacznik czasu
+            # przysłany w żądaniu ma pierwszeństwo.
+            if nowy.data_wpisu is None:
+                data_wpisu = zgloszenie.data_pierwszego_wystapienia
 
         wpis = baza.dodaj(
             maszyna_nazwa=nowy.maszyna_nazwa,
